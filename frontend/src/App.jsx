@@ -32,6 +32,11 @@ function App() {
   const [warehouses, setWarehouses] = useState([]);
   const [balances, setBalances] = useState([]);
   const [lowStock, setLowStock] = useState([]);
+  // AI ASSISTANT STATE
+const [aiQuestion, setAiQuestion] = useState("");
+const [aiAnswer, setAiAnswer] = useState("");
+const [aiLoading, setAiLoading] = useState(false);
+const [aiError, setAiError] = useState("");
 
   const [productForm, setProductForm] = useState(EMPTY_PRODUCT);
   const [productLoading, setProductLoading] = useState(false);
@@ -49,6 +54,23 @@ function App() {
 const [warehouseForm, setWarehouseForm] = useState(EMPTY_WAREHOUSE);
 const [warehouseMessage, setWarehouseMessage] = useState("");
 const [warehouseLoading, setWarehouseLoading] = useState(false); 
+
+//STOCK MOVEMENT STATE
+const EMPTY_MOVEMENT = {
+  product_id: "",
+  warehouse_id: "",
+  movement_type: "receipt",
+  quantity: "1",
+  reference: "",
+  expiry_date: "",
+};
+
+const [movementForm, setMovementForm] = useState(EMPTY_MOVEMENT);
+const [movementLoading, setMovementLoading] = useState(false);
+const [movementMessage, setMovementMessage] = useState({
+  type: "",
+  text: "",
+});
 
   async function loadDashboard(accessToken) {
     const headers = {
@@ -302,6 +324,157 @@ async function handleCreateWarehouse(event) {
     setWarehouseLoading(false);
   }
 }
+async function handleCreateMovement(event) {
+  event.preventDefault();
+
+  setMovementLoading(true);
+  setMovementMessage({ type: "", text: "" });
+
+  try {
+    const quantity = Number(movementForm.quantity);
+
+    if (!Number.isInteger(quantity) || quantity === 0) {
+      throw new Error("Quantity must be a non-zero whole number.");
+    }
+
+    if (
+      movementForm.movement_type !== "adjustment" &&
+      quantity < 0
+    ) {
+      throw new Error("Receipt and issue quantities must be positive.");
+    }
+
+    const selectedProduct = products.find(
+      (product) => product.id === Number(movementForm.product_id)
+    );
+
+    if (
+      movementForm.movement_type === "receipt" &&
+      selectedProduct?.expiry_tracked &&
+      !movementForm.expiry_date
+    ) {
+      throw new Error("An expiry date is required for this product.");
+    }
+
+    const payload = {
+      product_id: Number(movementForm.product_id),
+      warehouse_id: Number(movementForm.warehouse_id),
+      movement_type: movementForm.movement_type,
+      quantity,
+      reference: movementForm.reference.trim() || "",
+      expiry_date: movementForm.expiry_date || null,
+    };
+
+    const response = await fetch(`${API}/api/inventory/movements`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json();
+
+    if (response.status === 401) {
+      throw new Error("Your session has expired. Please sign in again.");
+    }
+
+    if (!response.ok) {
+      const detail = Array.isArray(data.detail)
+        ? data.detail.map((item) => item.msg).join(", ")
+        : data.detail;
+
+      throw new Error(detail || "Could not record stock movement.");
+    }
+
+    // Refresh inventory balances and low-stock information.
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    };
+
+    const [balancesResponse, lowStockResponse] = await Promise.all([
+      fetch(`${API}/api/inventory/balances`, { headers }),
+      fetch(`${API}/api/inventory/low-stock`, { headers }),
+    ]);
+
+    if (!balancesResponse.ok || !lowStockResponse.ok) {
+      throw new Error(
+        "Movement was saved, but inventory refresh failed. Reload the dashboard."
+      );
+    }
+
+    const [updatedBalances, updatedLowStock] = await Promise.all([
+      balancesResponse.json(),
+      lowStockResponse.json(),
+    ]);
+
+    setBalances(updatedBalances);
+    setLowStock(updatedLowStock);
+    setMovementForm(EMPTY_MOVEMENT);
+
+    setMovementMessage({
+      type: "success",
+      text: "Stock movement recorded successfully. Inventory has been updated.",
+    });
+  } catch (err) {
+    setMovementMessage({
+      type: "error",
+      text: err.message || "Unable to record stock movement.",
+    });
+  } finally {
+    setMovementLoading(false);
+  }
+}
+
+async function handleAskAI(event) {
+  event.preventDefault();
+
+  if (!aiQuestion.trim()) {
+    setAiError("Please enter a question.");
+    return;
+  }
+
+  setAiLoading(true);
+  setAiError("");
+  setAiAnswer("");
+
+  try {
+    const response = await fetch(`${API}/api/ai/ask`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        question: aiQuestion.trim(),
+      }),
+    });
+
+    const data = await response.json();
+
+    if (response.status === 401) {
+      throw new Error("Your session has expired. Please sign in again.");
+    }
+
+    if (!response.ok) {
+      const detail = Array.isArray(data.detail)
+        ? data.detail.map((item) => item.msg).join(", ")
+        : data.detail;
+
+      throw new Error(detail || "The AI assistant could not process your question.");
+    }
+
+    setAiAnswer(data.answer || "The AI returned an empty response.");
+  } catch (err) {
+    setAiError(err.message || "Unable to connect to the AI assistant.");
+  } finally {
+    setAiLoading(false);
+  }
+}
 
   if (checkingSession) {
     return (
@@ -400,7 +573,15 @@ async function handleCreateWarehouse(event) {
 
           <a className="nav-link" href="#warehouse-management">
             <span>▦</span> Warehouses
-          </a>  
+          </a>
+
+          <a className="nav-link" href="#stock-movements">
+            <span>⇄</span> Stock Movements
+          </a>
+
+          <a className="nav-link" href="#ai-assistant">
+            <span>✦</span> AI Assistant
+          </a>
         </nav>
 
         <div className="sidebar-bottom">
@@ -847,6 +1028,197 @@ async function handleCreateWarehouse(event) {
   </div>
 </section>
 
+<section className="section-block" id="stock-movements">
+  <div className="section-title">
+    <div>
+      <h2>Stock Movement Management</h2>
+      <p>Record stock receipts, issues, and inventory adjustments.</p>
+    </div>
+  </div>
+
+  <div className="product-section">
+    <div className="section-title product-title">
+      <div>
+        <span className="section-kicker">INVENTORY OPERATIONS</span>
+        <h2>Record a stock movement</h2>
+        <p>
+          Select a product and warehouse, then record the inventory transaction.
+        </p>
+      </div>
+
+      <div className="form-icon">⇄</div>
+    </div>
+
+    {products.length === 0 || warehouses.length === 0 ? (
+      <div className="alert error">
+        Register at least one product and one warehouse before recording stock movements.
+      </div>
+    ) : (
+      <form className="product-form" onSubmit={handleCreateMovement}>
+        <div className="form-grid">
+          <div className="form-field">
+            <label htmlFor="movement-product">Product *</label>
+            <select
+              id="movement-product"
+              value={movementForm.product_id}
+              onChange={(e) =>
+                setMovementForm({
+                  ...movementForm,
+                  product_id: e.target.value,
+                  expiry_date: "",
+                })
+              }
+              required
+            >
+              <option value="">Select a product</option>
+              {products.map((product) => (
+                <option key={product.id} value={product.id}>
+                  {product.sku} - {product.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="movement-warehouse">Warehouse *</label>
+            <select
+              id="movement-warehouse"
+              value={movementForm.warehouse_id}
+              onChange={(e) =>
+                setMovementForm({
+                  ...movementForm,
+                  warehouse_id: e.target.value,
+                })
+              }
+              required
+            >
+              <option value="">Select a warehouse</option>
+              {warehouses.map((warehouse) => (
+                <option key={warehouse.id} value={warehouse.id}>
+                  {warehouse.code} - {warehouse.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="movement-type">Movement type *</label>
+            <select
+              id="movement-type"
+              value={movementForm.movement_type}
+              onChange={(e) =>
+                setMovementForm({
+                  ...movementForm,
+                  movement_type: e.target.value,
+                  quantity: "1",
+                  expiry_date: "",
+                })
+              }
+              required
+            >
+              <option value="receipt">Stock Receipt</option>
+              <option value="issue">Stock Issue</option>
+              <option value="adjustment">Stock Adjustment</option>
+            </select>
+            <small>
+              Receipt adds stock; issue removes stock; adjustment changes the balance.
+            </small>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="movement-quantity">Quantity *</label>
+            <input
+              id="movement-quantity"
+              type="number"
+              step="1"
+              value={movementForm.quantity}
+              onChange={(e) =>
+                setMovementForm({
+                  ...movementForm,
+                  quantity: e.target.value,
+                })
+              }
+              required
+            />
+            <small>
+              {movementForm.movement_type === "adjustment"
+                ? "Use a positive or negative number to adjust stock."
+                : "Enter a positive whole number."}
+            </small>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="movement-reference">Reference</label>
+            <input
+              id="movement-reference"
+              type="text"
+              maxLength={120}
+              placeholder="e.g. PO-2026-001"
+              value={movementForm.reference}
+              onChange={(e) =>
+                setMovementForm({
+                  ...movementForm,
+                  reference: e.target.value,
+                })
+              }
+            />
+            <small>Optional purchase order or transaction reference.</small>
+          </div>
+
+          {movementForm.movement_type === "receipt" &&
+            products.find(
+              (product) =>
+                product.id === Number(movementForm.product_id)
+            )?.expiry_tracked && (
+              <div className="form-field">
+                <label htmlFor="movement-expiry">Expiry date *</label>
+                <input
+                  id="movement-expiry"
+                  type="date"
+                  value={movementForm.expiry_date}
+                  onChange={(e) =>
+                    setMovementForm({
+                      ...movementForm,
+                      expiry_date: e.target.value,
+                    })
+                  }
+                  required
+                />
+                <small>Required for expiry-tracked products.</small>
+              </div>
+            )}
+        </div>
+
+        <div className="form-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              setMovementForm(EMPTY_MOVEMENT);
+              setMovementMessage({ type: "", text: "" });
+            }}
+          >
+            Clear form
+          </button>
+
+          <button
+            type="submit"
+            className="primary-button submit-product"
+            disabled={movementLoading}
+          >
+            {movementLoading ? "Recording..." : "＋ Record Movement"}
+          </button>
+        </div>
+
+        {movementMessage.text && (
+          <div className={`alert ${movementMessage.type}`}>
+            {movementMessage.text}
+          </div>
+        )}
+      </form>
+    )}
+  </div>
+</section>
 
         <section className="section-block">
           <div className="section-title">
@@ -959,6 +1331,123 @@ async function handleCreateWarehouse(event) {
             )}
           </div>
         </section>
+
+        <section className="section-block" id="ai-assistant">
+  <div className="section-title">
+    <div>
+      <h2>AI Inventory Assistant</h2>
+      <p>
+        Ask questions about inventory levels, stock availability,
+        and replenishment priorities.
+      </p>
+    </div>
+  </div>
+
+  <div className="ai-assistant-card">
+    <div className="ai-assistant-header">
+      <div className="ai-assistant-icon">✦</div>
+
+      <div>
+        <h3>MedSupply AI Assistant</h3>
+        <p>Intelligent inventory insights powered by AI</p>
+      </div>
+
+      <span className="ai-status">
+        <span className="online-dot"></span>
+        Ready
+      </span>
+    </div>
+
+    <div className="ai-suggestions">
+      <p>Try asking:</p>
+
+      <button
+        type="button"
+        onClick={() =>
+          setAiQuestion(
+            "Summarize my current inventory and identify products that need replenishment."
+          )
+        }
+      >
+        Summarize my inventory
+      </button>
+
+      <button
+        type="button"
+        onClick={() =>
+          setAiQuestion(
+            "Which products currently need replenishment?"
+          )
+        }
+      >
+        Identify low-stock products
+      </button>
+
+      <button
+        type="button"
+        onClick={() =>
+          setAiQuestion(
+            "How is stock distributed across my warehouses?"
+          )
+        }
+      >
+        Analyze warehouse stock
+      </button>
+    </div>
+
+    <form className="ai-question-form" onSubmit={handleAskAI}>
+      <label htmlFor="ai-question">Ask your inventory question</label>
+
+      <textarea
+        id="ai-question"
+        value={aiQuestion}
+        onChange={(event) => setAiQuestion(event.target.value)}
+        placeholder="e.g. Which products should I prioritize for replenishment?"
+        rows={4}
+        maxLength={2000}
+        required
+      />
+
+      <div className="ai-form-footer">
+        <small>AI responses are based on available inventory records.</small>
+
+        <button
+          type="submit"
+          className="primary-button"
+          disabled={aiLoading || !aiQuestion.trim()}
+        >
+          {aiLoading ? "Analyzing..." : "✦ Ask AI"}
+        </button>
+      </div>
+    </form>
+
+    {aiError && (
+      <div className="alert error">
+        {aiError}
+      </div>
+    )}
+
+    {aiLoading && (
+      <div className="ai-loading">
+        <span className="online-dot"></span>
+        Analyzing your inventory data...
+      </div>
+    )}
+
+    {aiAnswer && (
+      <div className="ai-answer">
+        <div className="ai-answer-heading">
+          <span>✦</span>
+          <strong>AI Analysis</strong>
+        </div>
+
+        <div className="ai-answer-content">
+          {aiAnswer}
+        </div>
+      </div>
+    )}
+  </div>
+</section>
 
         <section className="section-block" id="procurement">
           <div className="section-title">

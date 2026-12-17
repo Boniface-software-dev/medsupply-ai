@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import audit, auth, health, inventory
+from app.api import ai, audit, auth, health, inventory
 from app.core.config import get_settings
 
 
@@ -21,6 +21,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api")
     app.include_router(inventory.router, prefix="/api")
     app.include_router(audit.router, prefix="/api")
+    app.include_router(ai.router, prefix="/api")
     return app
 
 

@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     bcrypt_rounds: int = 12
     cors_origins: list[str] = ["http://localhost:5173"]
 
+    # Gemini
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-4-hydrogen"
+
     @model_validator(mode="after")
     def _guard_production_secrets(self):
         if self.environment == "production":
