@@ -7,4 +7,3 @@ class AIAskRequest(BaseModel):
 
 class AIAskResponse(BaseModel):
     answer: str
-
