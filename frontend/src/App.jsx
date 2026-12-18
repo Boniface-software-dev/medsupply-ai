@@ -21,8 +21,11 @@ function App() {
     () => sessionStorage.getItem(TOKEN_KEY) || ""
   );
   const [user, setUser] = useState(null);
-  const canWriteInventory =
-  user?.role === "admin" || user?.role === "warehouse_manager";
+  const canWriteInventory = [
+  "admin",
+  "warehouse_manager",
+  "demo",
+].includes(user?.role);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -537,7 +540,7 @@ async function handleAskAI(event) {
           </button>
 
           <p className="login-footer">
-            Secure administrator access · MedSupply AI
+            Secure inventory access · MedSupply AI
           </p>
         </form>
       </div>
@@ -1064,7 +1067,11 @@ async function handleAskAI(event) {
       <div className="form-icon">⇄</div>
     </div>
 
-    {products.length === 0 || warehouses.length === 0 ? (
+    {!canWriteInventory ? (
+  <div className="alert">
+    You have read-only access. Contact an administrator for inventory changes.
+  </div>
+) : products.length === 0 || warehouses.length === 0 ? (
       <div className="alert error">
         Register at least one product and one warehouse before recording stock movements.
       </div>

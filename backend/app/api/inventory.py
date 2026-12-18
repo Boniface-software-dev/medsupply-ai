@@ -24,13 +24,23 @@ from app.services.errors import BusinessRuleError, NotFoundError
 router = APIRouter(tags=["inventory"])
 
 
+def _owned_by_demo(query, model, actor: User):
+    """Restrict demo accounts to records they created."""
+    if actor.role == "demo":
+        query = query.where(model.created_by_id == actor.id)
+    return query
+
+
 @router.post("/products", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
 def create_product(
     payload: ProductCreate,
     actor: User = Depends(require_permission("inventory:write")),
     db: Session = Depends(get_db),
 ) -> Product:
-    product = Product(**payload.model_dump())
+    product = Product(
+        **payload.model_dump(),
+        created_by_id=actor.id if actor.role == "demo" else None,
+    )
     db.add(product)
     try:
         db.flush()
@@ -52,10 +62,12 @@ def create_product(
 
 @router.get("/products", response_model=list[ProductOut])
 def list_products(
-    _: User = Depends(require_permission("inventory:read")),
+    actor: User = Depends(require_permission("inventory:read")),
     db: Session = Depends(get_db),
 ) -> list[Product]:
-    return list(db.scalars(select(Product).order_by(Product.sku)).all())
+    query = select(Product).order_by(Product.sku)
+    query = _owned_by_demo(query, Product, actor)
+    return list(db.scalars(query).all())
 
 
 @router.post("/warehouses", response_model=WarehouseOut, status_code=status.HTTP_201_CREATED)
@@ -64,7 +76,10 @@ def create_warehouse(
     actor: User = Depends(require_permission("inventory:write")),
     db: Session = Depends(get_db),
 ) -> Warehouse:
-    warehouse = Warehouse(**payload.model_dump())
+    warehouse = Warehouse(
+        **payload.model_dump(),
+        created_by_id=actor.id if actor.role == "demo" else None,
+    )
     db.add(warehouse)
     try:
         db.flush()
@@ -86,10 +101,12 @@ def create_warehouse(
 
 @router.get("/warehouses", response_model=list[WarehouseOut])
 def list_warehouses(
-    _: User = Depends(require_permission("inventory:read")),
+    actor: User = Depends(require_permission("inventory:read")),
     db: Session = Depends(get_db),
 ) -> list[Warehouse]:
-    return list(db.scalars(select(Warehouse).order_by(Warehouse.code)).all())
+    query = select(Warehouse).order_by(Warehouse.code)
+    query = _owned_by_demo(query, Warehouse, actor)
+    return list(db.scalars(query).all())
 
 
 @router.post("/inventory/movements", response_model=MovementOut, status_code=status.HTTP_201_CREATED)
@@ -112,23 +129,23 @@ def record_movement(
 @router.get("/inventory/balances", response_model=list[BalanceOut])
 def list_balances(
     product_id: int | None = None,
-    _: User = Depends(require_permission("inventory:read")),
+    actor: User = Depends(require_permission("inventory:read")),
     db: Session = Depends(get_db),
 ):
-    return inventory_service.list_balances(db, product_id)
+    return inventory_service.list_balances(db, product_id, actor)
 
 
 @router.get("/inventory/low-stock", response_model=list[LowStockOut])
 def list_low_stock(
-    _: User = Depends(require_permission("inventory:read")),
+    actor: User = Depends(require_permission("inventory:read")),
     db: Session = Depends(get_db),
 ):
-    return inventory_service.low_stock(db)
+    return inventory_service.low_stock(db, actor)
 
 
 @router.get("/inventory/reconcile", response_model=list[ReconcileIssueOut])
-def reconcile_inventory(
-    _: User = Depends(require_permission("inventory:write")),
+def reconcile(
+    actor: User = Depends(require_permission("inventory:write")),
     db: Session = Depends(get_db),
 ):
-    return inventory_service.reconcile(db)
+    return inventory_service.reconcile(db, actor)

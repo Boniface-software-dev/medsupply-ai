@@ -18,8 +18,7 @@ from app.main import create_app  # noqa: E402
 from app.models.user import User  # noqa: E402
 
 PASSWORD = "Password123!"
-ROLES = ["admin", "warehouse_manager", "procurement_officer", "viewer"]
-
+ROLES = ["admin", "warehouse_manager", "procurement_officer", "viewer", "demo"]
 
 def email_for(role: str) -> str:
     return f"{role}@medsupply.test"

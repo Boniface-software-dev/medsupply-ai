@@ -1,13 +1,11 @@
-"""Role-based access control. Permissions are checked server-side on every request.
-
-The role is always read from the database, never trusted from the JWT.
-"""
+"""Role-based access control."""
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "admin": frozenset({"inventory:read", "inventory:write", "audit:read"}),
     "warehouse_manager": frozenset({"inventory:read", "inventory:write"}),
     "procurement_officer": frozenset({"inventory:read"}),
     "viewer": frozenset({"inventory:read"}),
+    "demo": frozenset({"inventory:read", "inventory:write"}),
 }
 
 ROLES: tuple[str, ...] = tuple(ROLE_PERMISSIONS)

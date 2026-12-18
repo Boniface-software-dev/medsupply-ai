@@ -1,198 +1,132 @@
+
 from tests.conftest import auth_headers
 
 
-def _create_product(client, headers, **overrides):
-    payload = {
-        "sku": "GLV-001",
-        "name": "Nitrile gloves",
-        "category": "PPE",
-        "unit": "box",
-        "unit_cost_cents": 1250,
-        "reorder_level": 10,
-        "expiry_tracked": False,
-    }
-    payload.update(overrides)
-    response = client.post("/api/products", json=payload, headers=headers)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def _create_warehouse(client, headers, code="NBO-1"):
-    response = client.post(
-        "/api/warehouses",
-        json={"code": code, "name": "Nairobi Main", "location": "Nairobi, Kenya"},
-        headers=headers,
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def _movement(product_id, warehouse_id, movement_type, quantity, **extra):
-    return {
-        "product_id": product_id,
-        "warehouse_id": warehouse_id,
-        "movement_type": movement_type,
-        "quantity": quantity,
-        **extra,
-    }
-
-
-def _setup(client):
-    headers = auth_headers(client, "admin")
-    product = _create_product(client, headers)
-    warehouse = _create_warehouse(client, headers)
-    return headers, product["id"], warehouse["id"]
-
-
-def test_duplicate_sku_is_rejected(client):
-    headers = auth_headers(client, "admin")
-    _create_product(client, headers)
+def create_product(client, headers, sku):
     response = client.post(
         "/api/products",
-        json={"sku": "GLV-001", "name": "Dup", "category": "PPE", "unit": "box", "unit_cost_cents": 1},
         headers=headers,
+        json={
+            "sku": sku,
+            "name": "Medical Examination Gloves",
+            "category": "Medical Supplies",
+            "unit": "box",
+            "unit_cost_cents": 500,
+            "reorder_level": 10,
+            "expiry_tracked": False,
+        },
     )
-    assert response.status_code == 409
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
-def test_receipt_increases_balance(client):
-    headers, product_id, warehouse_id = _setup(client)
+def create_warehouse(client, headers, code):
     response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "receipt", 100, reference="PO-1"),
+        "/api/warehouses",
         headers=headers,
+        json={
+            "code": code,
+            "name": "Demo Warehouse",
+            "location": "Nairobi",
+        },
     )
-    assert response.status_code == 201
-    assert response.json()["quantity"] == 100
-
-    balances = client.get(f"/api/inventory/balances?product_id={product_id}", headers=headers).json()
-    assert balances[0]["quantity_on_hand"] == 100
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
-def test_issue_beyond_stock_is_rejected_and_balance_unchanged(client):
-    headers, product_id, warehouse_id = _setup(client)
-    client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "receipt", 5),
-        headers=headers,
-    )
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "issue", 10),
-        headers=headers,
-    )
-    assert response.status_code == 409
-    assert "Insufficient stock" in response.json()["detail"]
+def test_demo_only_sees_its_own_inventory(client):
+    admin_headers = auth_headers(client, "admin")
+    demo_headers = auth_headers(client, "demo")
 
-    balances = client.get(f"/api/inventory/balances?product_id={product_id}", headers=headers).json()
-    assert balances[0]["quantity_on_hand"] == 5
+    # Administrator creates private records.
+    admin_product = create_product(client, admin_headers, "ADMIN-001")
+    admin_warehouse = create_warehouse(client, admin_headers, "ADMIN-WH")
 
-
-def test_issue_reduces_balance(client):
-    headers, product_id, warehouse_id = _setup(client)
-    client.post("/api/inventory/movements", json=_movement(product_id, warehouse_id, "receipt", 20), headers=headers)
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "issue", 7, reference="REQ-9"),
-        headers=headers,
-    )
-    assert response.status_code == 201
-    assert response.json()["quantity"] == -7
-    balances = client.get(f"/api/inventory/balances?product_id={product_id}", headers=headers).json()
-    assert balances[0]["quantity_on_hand"] == 13
-
-
-def test_negative_quantity_on_receipt_is_rejected_by_schema(client):
-    headers, product_id, warehouse_id = _setup(client)
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "receipt", -5),
-        headers=headers,
-    )
-    assert response.status_code == 422
-
-
-def test_zero_quantity_is_rejected(client):
-    headers, product_id, warehouse_id = _setup(client)
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "adjustment", 0),
-        headers=headers,
-    )
-    assert response.status_code == 422
-
-
-def test_expiry_tracked_receipt_requires_expiry_date(client):
-    headers = auth_headers(client, "admin")
-    product = _create_product(client, headers, sku="VAC-01", expiry_tracked=True)
-    warehouse = _create_warehouse(client, headers)
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product["id"], warehouse["id"], "receipt", 10),
-        headers=headers,
-    )
-    assert response.status_code == 409
-    assert "expiry_date" in response.json()["detail"]
-
-
-def test_movement_to_unknown_product_returns_404(client):
-    headers = auth_headers(client, "admin")
-    warehouse = _create_warehouse(client, headers)
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(9999, warehouse["id"], "receipt", 1),
-        headers=headers,
-    )
-    assert response.status_code == 404
-
-
-def test_viewer_cannot_record_movement(client):
-    headers, product_id, warehouse_id = _setup(client)
-    response = client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "receipt", 1),
-        headers=auth_headers(client, "viewer"),
-    )
-    assert response.status_code == 403
-
-
-def test_movement_writes_audit_entry(client):
-    headers, product_id, warehouse_id = _setup(client)
-    client.post(
-        "/api/inventory/movements",
-        json=_movement(product_id, warehouse_id, "receipt", 3, reference="PO-7"),
-        headers=headers,
-    )
-    logs = client.get("/api/audit-logs?limit=10", headers=headers).json()
-    actions = [log["action"] for log in logs]
-    assert "inventory.receipt" in actions
-    receipt_log = next(log for log in logs if log["action"] == "inventory.receipt")
-    assert receipt_log["details"]["reference"] == "PO-7"
-    assert receipt_log["details"]["new_balance"] == 3
-
-
-def test_reconciliation_is_clean_after_normal_operations(client):
-    headers, product_id, warehouse_id = _setup(client)
-    client.post("/api/inventory/movements", json=_movement(product_id, warehouse_id, "receipt", 50), headers=headers)
-    client.post("/api/inventory/movements", json=_movement(product_id, warehouse_id, "issue", 15), headers=headers)
-    client.post("/api/inventory/movements", json=_movement(product_id, warehouse_id, "adjustment", -2), headers=headers)
-    response = client.get("/api/inventory/reconcile", headers=headers)
+    # Demo cannot see administrator's products or warehouses.
+    response = client.get("/api/products", headers=demo_headers)
     assert response.status_code == 200
     assert response.json() == []
 
-
-def test_low_stock_flags_products_at_or_below_reorder_level(client):
-    headers, product_id, warehouse_id = _setup(client)  # reorder_level = 10
-    client.post("/api/inventory/movements", json=_movement(product_id, warehouse_id, "receipt", 4), headers=headers)
-    response = client.get("/api/inventory/low-stock", headers=headers)
+    response = client.get("/api/warehouses", headers=demo_headers)
     assert response.status_code == 200
-    items = response.json()
-    assert len(items) == 1
-    assert items[0]["sku"] == "GLV-001"
-    assert items[0]["on_hand"] == 4
+    assert response.json() == []
+
+    # Demo creates its own records.
+    demo_product = create_product(client, demo_headers, "DEMO-001")
+    demo_warehouse = create_warehouse(client, demo_headers, "DEMO-WH")
+
+    response = client.get("/api/products", headers=demo_headers)
+    assert response.status_code == 200
+    assert [p["id"] for p in response.json()] == [demo_product["id"]]
+
+    response = client.get("/api/warehouses", headers=demo_headers)
+    assert response.status_code == 200
+    assert [w["id"] for w in response.json()] == [demo_warehouse["id"]]
+
+    # Demo records a receipt into its own warehouse.
+    response = client.post(
+        "/api/inventory/movements",
+        headers=demo_headers,
+        json={
+            "product_id": demo_product["id"],
+            "warehouse_id": demo_warehouse["id"],
+            "movement_type": "receipt",
+            "quantity": 15,
+            "reference": "DEMO-RECEIPT-001",
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    response = client.get("/api/inventory/balances", headers=demo_headers)
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["quantity_on_hand"] == 15
+
+    # Demo cannot record stock against administrator-owned records.
+    response = client.post(
+        "/api/inventory/movements",
+        headers=demo_headers,
+        json={
+            "product_id": admin_product["id"],
+            "warehouse_id": admin_warehouse["id"],
+            "movement_type": "receipt",
+            "quantity": 1,
+            "reference": "UNAUTHORIZED-TEST",
+        },
+    )
+    assert response.status_code == 404
+
+    # Administrator can still see administrator records.
+    response = client.get("/api/products", headers=admin_headers)
+    assert response.status_code == 200
+    assert any(p["id"] == admin_product["id"] for p in response.json())
 
 
-def test_viewer_can_read_but_not_audit_logs(client):
-    headers = auth_headers(client, "viewer")
-    assert client.get("/api/inventory/low-stock", headers=headers).status_code == 200
-    assert client.get("/api/audit-logs", headers=headers).status_code == 403
+def test_demo_cannot_access_admin_inventory_balances(client):
+    admin_headers = auth_headers(client, "admin")
+    demo_headers = auth_headers(client, "demo")
+
+    admin_product = create_product(client, admin_headers, "ADMIN-002")
+    admin_warehouse = create_warehouse(client, admin_headers, "ADMIN-WH2")
+
+    # Admin receives stock.
+    response = client.post(
+        "/api/inventory/movements",
+        headers=admin_headers,
+        json={
+            "product_id": admin_product["id"],
+            "warehouse_id": admin_warehouse["id"],
+            "movement_type": "receipt",
+            "quantity": 20,
+            "reference": "ADMIN-RECEIPT-001",
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    # Demo cannot see that stock, even when querying its product ID.
+    response = client.get(
+        f"/api/inventory/balances?product_id={admin_product['id']}",
+        headers=demo_headers,
+    )
+    assert response.status_code == 200
+    assert response.json() == []

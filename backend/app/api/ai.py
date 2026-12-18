@@ -1,9 +1,9 @@
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from google.genai.errors import APIError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permission
-from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.ai import AIAskRequest, AIAskResponse
@@ -15,11 +15,11 @@ router = APIRouter(prefix="/ai", tags=["AI Assistant"])
 @router.post("/ask", response_model=AIAskResponse)
 def ask_ai(
     payload: AIAskRequest,
-    _: User = Depends(require_permission("inventory:read")),
+    actor: User = Depends(require_permission("inventory:read")),
     db: Session = Depends(get_db),
 ):
     try:
-        answer = ask_inventory_question(db, payload.question)
+        answer = ask_inventory_question(db, payload.question, actor=actor)
         return AIAskResponse(answer=answer)
 
     except ValueError as exc:
