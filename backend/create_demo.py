@@ -1,3 +1,4 @@
+
 import os
 import sys
 
@@ -27,21 +28,29 @@ try:
     existing = db.scalar(select(User).where(User.email == email))
 
     if existing:
-        print("An account with this email already exists. No changes made.")
-        sys.exit(1)
+        if existing.role != "demo":
+            print("Refusing to modify an account that is not a demo account.")
+            sys.exit(1)
 
-    user = User(
-        email=email,
-        full_name=full_name,
-        hashed_password=hash_password(password),
-        role="demo",
-        is_active=True,
-    )
+        existing.hashed_password = hash_password(password)
+        existing.full_name = full_name
+        existing.is_active = True
 
-    db.add(user)
+        print("Existing demo account password updated.")
+
+    else:
+        user = User(
+            email=email,
+            full_name=full_name,
+            hashed_password=hash_password(password),
+            role="demo",
+            is_active=True,
+        )
+        db.add(user)
+        print("New demo account prepared.")
+
     db.commit()
-
-    print("Recruiter demo account created successfully.")
+    print("Recruiter demo account is ready.")
     print(f"Email: {email}")
     print("Role: demo")
 
