@@ -21,6 +21,8 @@ function App() {
     () => sessionStorage.getItem(TOKEN_KEY) || ""
   );
   const [user, setUser] = useState(null);
+  const canWriteInventory =
+  user?.role === "admin" || user?.role === "warehouse_manager";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -728,6 +730,7 @@ async function handleAskAI(event) {
               <div className="form-icon">＋</div>
             </div>
 
+            {canWriteInventory ? (
             <form className="product-form" onSubmit={handleCreateProduct}>
               <div className="form-grid">
                 <div className="form-field">
@@ -868,6 +871,11 @@ async function handleAskAI(event) {
                 </div>
               )}
             </form>
+            ) : (
+              <div className="alert">
+                You have read-only access. Product registration is restricted to authorized staff.
+              </div>
+            )}
           </div>
         </section>
 
@@ -884,6 +892,7 @@ async function handleAskAI(event) {
       <div className="form-icon">▦</div>
     </div>
 
+  {canWriteInventory ? (
     <form
       className="product-form"
       onSubmit={handleCreateWarehouse}
@@ -979,6 +988,11 @@ async function handleAskAI(event) {
         </div>
       )}
     </form>
+    ) : (
+      <div className="alert">
+        You have read-only access. Warehouse registration is restricted to authorized staff.
+      </div>
+    )}
   </div>
 
   <div className="section-title" style={{ marginTop: "25px" }}>
