@@ -26,3 +26,31 @@ def migrate_catalog_ownership() -> None:
                         """
                     )
                 )
+ 
+def migrate_user_role_constraint() -> None:
+    """Allow all application roles in the existing PostgreSQL database."""
+    from app.core.rbac import ROLES
+
+    if engine.dialect.name != "postgresql":
+        return
+
+    role_values = ", ".join(
+        "'" + role.replace("'", "''") + "'"
+        for role in sorted(ROLES)
+    )
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE users "
+                "DROP CONSTRAINT IF EXISTS ck_users_role"
+            )
+        )
+
+        connection.execute(
+            text(
+                "ALTER TABLE users "
+                "ADD CONSTRAINT ck_users_role "
+                f"CHECK (role IN ({role_values}))"
+            )
+        )
